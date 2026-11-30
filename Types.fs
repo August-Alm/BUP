@@ -40,10 +40,11 @@ module Types =
 
   (* ***** ***** *)
 
+  // The value is the offset of the node's parents slot within its block.
   type NodeKind =
-    | LEAF = 0
+    | BRANCH = 0
     | SINGLE = 1
-    | BRANCH = 2
+    | LEAF = 2
   
   type Node = int<nodePtr>
 
@@ -52,11 +53,11 @@ module Types =
 
   (* ***** ***** *)
 
-  // The value is the distance from the uplink back to the start of its node.
+  // The value is the offset of the uplink's child slot within its block.
   type UplinkRel =
-    | LCHILD = 4
-    | CHILD = 5
-    | RCHILD = 8
+    | LCHILD = 2
+    | CHILD = 3
+    | RCHILD = 5
   
   type Uplink = int<uplinkPtr>
 

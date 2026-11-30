@@ -4,81 +4,64 @@ module internal Memory =
 
   open System.Collections.Generic
   
-  let private singleBlock =
-    [|
-      int NodeKind.SINGLE;
-      -1; // single parents
-        
-      int NodeKind.LEAF; // leaf
-      -1; // leaf parents
-        
-      -1; // child node
-      int UplinkRel.CHILD;
-      -1; // uplink next
-      -1; // uplink back
-    |]
-  
-  let private branchBlock = 
-    [|
-      int NodeKind.BRANCH;
-      -1; // parents
-      -1; // cache 
-
-      -1; // left child
-      int UplinkRel.LCHILD;
-      -1; // next
-      -1; // back
-
-      -1; // right child
-      int UplinkRel.RCHILD;
-      -1;
-      -1;
-    |]
+  // Every block is 8 words and starts at a multiple of 8:
+  //
+  //   offset   branch         single
+  //     0      parents        leaf name id
+  //     1      cache          single parents
+  //     2      left child     leaf parents
+  //     3      left next      child
+  //     4      left back      next
+  //     5      right child    back
+  //     6      right next
+  //     7      right back
+  //
+  // A node is addressed by its parents slot and an uplink by its child slot,
+  // so the low bits of a pointer are its NodeKind or UplinkRel.
 
   let private capacity = pown 2 30
 
   let internal heap = Array.zeroCreate<int> capacity
   let mutable address = 0
 
-  // Freed blocks, chained through their (left) child slot.
-  let mutable private freeSingles = mkSingle -1
-  let mutable private freeBranches = mkBranch -1
+  // Freed blocks of either kind, chained through their last word.
+  let mutable private freeBlocks = -1
 
   let internal clearHeap () =
     Array.fill heap 0 address 0
     address <- 0
-    freeSingles <- mkSingle -1
-    freeBranches <- mkBranch -1
+    freeBlocks <- -1
+
+  let inline private allocBlock () =
+    let blk = freeBlocks
+    if blk <> -1 then
+      freeBlocks <- heap[blk + 7]
+      blk
+    else
+      let addr = address
+      address <- addr + 8
+      addr
 
   let internal allocSingle () =
-    let s = freeSingles
-    if not (isNil s) then
-      freeSingles <- mkSingle heap[int s + 4]
-      s
-    else
-      let addr = address
-      singleBlock.CopyTo (heap, addr)
-      address <- address + singleBlock.Length
-      mkSingle addr
+    let blk = allocBlock ()
+    heap[blk + 1] <- -1
+    heap[blk + 2] <- -1
+    mkSingle (blk + 1)
   
   let internal deallocSingle (s : Single) =
-    heap[int s + 4] <- int freeSingles
-    freeSingles <- s
+    let blk = int s - 1
+    heap[blk + 7] <- freeBlocks
+    freeBlocks <- blk
 
   let internal allocBranch () =
-    let b = freeBranches
-    if not (isNil b) then
-      freeBranches <- mkBranch heap[int b + 3]
-      b
-    else
-      let addr = address
-      branchBlock.CopyTo (heap, addr)
-      address <- address + branchBlock.Length
-      mkBranch addr
+    let blk = allocBlock ()
+    heap[blk] <- -1
+    heap[blk + 1] <- -1
+    mkBranch blk
   
   let deallocBranch (b : Branch) =
-    heap[int b + 3] <- int freeBranches
-    freeBranches <- b
+    heap[int b + 7] <- freeBlocks
+    freeBlocks <- int b
 
 
   (* ***** ***** *)

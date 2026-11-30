@@ -101,11 +101,11 @@ module Upcopy =
         let mutable pars = mkUplinkDLL -1
         match getRelation parUplk with
         | UplinkRel.CHILD ->
-          let s = mkSingle (getNode parUplk)
+          let s = getChildUplinkOwner parUplk
           nd <- newSingle (getLeaf s) newChild
           pars <- getSingleParents s
         | UplinkRel.LCHILD ->
-          let b = mkBranch (getNode parUplk)
+          let b = getLChildUplinkOwner parUplk
           let cc = getCache b
           if isNil cc then
             nd <- newBranch newChild (getRChild b)
@@ -114,7 +114,7 @@ module Upcopy =
           else
             setLChild cc newChild
         | UplinkRel.RCHILD ->
-          let b = mkBranch (getNode parUplk)
+          let b = getRChildUplinkOwner parUplk
           let cc = getCache b
           if isNil cc then
             nd <- newBranch (getLChild b) newChild

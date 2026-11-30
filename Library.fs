@@ -8,7 +8,7 @@ module internal Library =
   (* ***** ***** *)
 
   let inline getRelation (lk : Uplink) =
-    toEnum<UplinkRel> heap[int lk]
+    toEnum<UplinkRel> (int lk &&& 7)
     
   let inline getNext (lk : Uplink) = mkUplink (heap[int lk + 1])
   let inline setNext (lk : Uplink) (nxt : Uplink) =
@@ -21,11 +21,14 @@ module internal Library =
   let inline setBack (lk : Uplink) (slot : UplinkDLL) =
     heap[int lk + 2] <- int slot
 
-  let inline getNode (lk : Uplink) = mkNode (int lk - heap[int lk])
+  let inline getNode (lk : Uplink) =
+    match getRelation lk with
+    | UplinkRel.RCHILD -> mkNode (int lk - 5)
+    | _ -> mkNode (int lk - 2)
 
-  // The child slot of an uplink is the word right before it.
+  // An uplink is addressed by its child slot.
   let inline setUplinkChild (lk : Uplink) (ch : Node) =
-    heap[int lk - 1] <- int ch
+    heap[int lk] <- int ch
     
 
   (* ***** ***** *)
@@ -67,31 +70,30 @@ module internal Library =
 
   (* ***** ***** *)
   
-  let inline getLeafId (l : Leaf) = heap[int l] &&& 3
+  let inline getLeafId (l : Leaf) = int l
 
-  let inline getLeafNameId (l : Leaf) = heap[int l] >>> 2
+  let inline getLeafNameId (l : Leaf) = heap[int l - 2]
   let inline setLeafNameId l nameId =
-    heap[int l] <- ((nameId <<< 2) ||| int NodeKind.LEAF)
+    heap[int l - 2] <- nameId
 
   let inline getLeafName (l : Leaf) = getName (getLeafNameId l)
   let inline setLeafName (l : Leaf) (name : string) =
     setLeafNameId l (addName name)
 
-  let inline getLeafParents (l : Leaf) = mkUplinkDLL (int l + 1)
+  let inline getLeafParents (l : Leaf) = mkUplinkDLL (int l)
   
 
   (* ***** ***** *)
   
-  let inline getSingleId (s : Single) = heap[int s]
+  let inline getLeaf (s : Single) = mkLeaf (int s + 1) 
     
-  let inline getLeaf (s : Single) = mkLeaf (int s + 2) 
+  let inline getChild (s : Single) = mkNode (heap[int s + 2])
+  let inline setChild (s : Single) (ch : Node) = heap[int s + 2] <- int ch
     
-  let inline getChild (s : Single) = mkNode (heap[int s + 4])
-  let inline setChild (s : Single) (ch : Node) = heap[int s + 4] <- int ch
-    
-  let inline getChildUplink (s : Single) = mkUplink (int s + 5)
+  let inline getChildUplink (s : Single) = mkUplink (int s + 2)
+  let inline getChildUplinkOwner (lk : Uplink) = mkSingle (int lk - 2)
   
-  let inline getSingleParents (s : Single) = mkUplinkDLL (int s + 1)
+  let inline getSingleParents (s : Single) = mkUplinkDLL (int s)
     
   let inline initializeSingle (s : Single) (nameId : int) =
     setLeafNameId (getLeaf s) nameId
@@ -99,32 +101,32 @@ module internal Library =
 
   (* ***** ***** *)
 
-  let inline getBranchId (b : Branch) = heap[int b]
-    
-  let inline getLChild (b : Branch) = mkNode heap[int b + 3]
-  let inline setLChild (b : Branch) (lch : Node) = heap[int b + 3] <- int lch
+  let inline getLChild (b : Branch) = mkNode heap[int b + 2]
+  let inline setLChild (b : Branch) (lch : Node) = heap[int b + 2] <- int lch
   
-  let inline getRChild (b : Branch) = mkNode heap[int b + 7]
-  let inline setRChild (b : Branch) (rch : Node) = heap[int b + 7] <- int rch
+  let inline getRChild (b : Branch) = mkNode heap[int b + 5]
+  let inline setRChild (b : Branch) (rch : Node) = heap[int b + 5] <- int rch
   
-  let inline getLChildUplink (b : Branch) = mkUplink (int b + 4)
+  let inline getLChildUplink (b : Branch) = mkUplink (int b + 2)
+  let inline getLChildUplinkOwner (lk : Uplink) = mkBranch (int lk - 2)
   
-  let inline getRChildUplink (b : Branch) = mkUplink (int b + 8)
+  let inline getRChildUplink (b : Branch) = mkUplink (int b + 5)
+  let inline getRChildUplinkOwner (lk : Uplink) = mkBranch (int lk - 5)
   
-  let inline getBranchParents (b : Branch) = mkUplinkDLL (int b + 1)
+  let inline getBranchParents (b : Branch) = mkUplinkDLL (int b)
   
-  let inline getCache (b : Branch) = mkBranch (heap[int b + 2])
-  let inline setCache (b : Branch) (cc : Branch) = heap[int b + 2] <- int cc
+  let inline getCache (b : Branch) = mkBranch (heap[int b + 1])
+  let inline setCache (b : Branch) (cc : Branch) = heap[int b + 1] <- int cc
 
   let inline clearCache (b : Branch) = setCache b (mkBranch -1)
   
 
   (* ***** ***** *)
 
-  let inline getNodeKind (nd : Node) = toEnum<NodeKind> (heap[int nd] &&& 3)
+  let inline getNodeKind (nd : Node) = toEnum<NodeKind> (int nd &&& 7)
 
-  // The parents slot is the second word of a leaf, a single and a branch alike.
-  let inline getParents (nd : Node) : UplinkDLL = mkUplinkDLL (int nd + 1)
+  // A node is addressed by its parents slot.
+  let inline getParents (nd : Node) : UplinkDLL = mkUplinkDLL (int nd)
 
   let inline initializeParents (nd : Node) = initializeDLL (getParents nd)
 
