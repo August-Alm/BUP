@@ -63,6 +63,15 @@ module internal Memory =
     heap[int b + 7] <- freeBlocks
     freeBlocks <- int b
 
+  // Blocks in use: allocated and not on the free list.
+  let internal liveBlocks () =
+    let mutable n = address / 8
+    let mutable blk = freeBlocks
+    while blk <> -1 do
+      n <- n - 1
+      blk <- heap[blk + 7]
+    n
+
 
   (* ***** ***** *)
 

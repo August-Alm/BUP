@@ -28,7 +28,7 @@ module Upcopy =
 
   let freeStack = FixedStack<Node> (pown 2 15)
   
-  let private freeNode (nd : Node) =
+  let internal freeNode (nd : Node) =
     freeStack.Push nd
     while freeStack.Count > 0 do
       let nd = freeStack.Pop ()
@@ -134,7 +134,7 @@ module Upcopy =
 
   let private singleStack = FixedStack<Single> (pown 2 15)
 
-  let private reduce (redex : Branch) =
+  let internal reduce (redex : Branch) =
     let func = mkSingle (getLChild redex)
     let argm = getRChild redex
     let var = getLeaf func
@@ -208,13 +208,13 @@ module Upcopy =
       else mkBranch -1
 
   // A parent for the root: without one, reducing a root redex can free its own result.
-  let private holdRoot (nd : Node) =
+  let internal holdRoot (nd : Node) =
     let h = allocSingle ()
     setChild h nd
     addToParents (getChildUplink h) nd
     h
 
-  let private releaseRoot (h : Single) =
+  let internal releaseRoot (h : Single) =
     let nd = getChild h
     unlink (getChildUplink h)
     deallocSingle h
