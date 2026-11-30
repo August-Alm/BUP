@@ -25,15 +25,6 @@ module Upcopy =
       addToParents (getRChildUplink cc) (getRChild cc)
       b <- nxt
     trail <- mkBranch -1
-  
-  let private delPar (nd : Node) (lk : Uplink) =
-    let lks = getParents nd
-    if isLengthOne lks then
-      initializeParents nd
-    else
-      let h = getHead lks
-      if h = lk then setHead lks (getNext h)
-      unlink lk
 
   let freeStack = FixedStack<Node> (pown 2 15)
   
@@ -46,7 +37,7 @@ module Upcopy =
       | NodeKind.SINGLE ->
         let s = mkSingle nd
         let ch = getChild s
-        delPar ch (getChildUplink s)
+        unlink (getChildUplink s)
         if isEmpty (getParents ch) then freeStack.Push ch
         deallocSingle s
       | NodeKind.BRANCH ->
@@ -54,30 +45,29 @@ module Upcopy =
         let lch = getLChild b
         let rch = getRChild b
         // Check after each removal: lch and rch may be the same node.
-        delPar lch (getLChildUplink b)
+        unlink (getLChildUplink b)
         if isEmpty (getParents lch) then freeStack.Push lch
-        delPar rch (getRChildUplink b)
+        unlink (getRChildUplink b)
         if isEmpty (getParents rch) then freeStack.Push rch
         deallocBranch b
 
-  let private installChild (nd : Node) (lk : Uplink) =
-    match getRelation lk with
-    | UplinkRel.CHILD -> setChild (mkSingle (getNode lk)) nd
-    | UplinkRel.LCHILD -> setLChild (mkBranch (getNode lk)) nd
-    | UplinkRel.RCHILD -> setRChild (mkBranch (getNode lk)) nd
-  
   let private replaceChild (newch : Node) (oldpars : UplinkDLL) =
     if not (isEmpty oldpars) then
-      let mutable lk = getHead oldpars 
+      let h = getHead oldpars
+      let mutable lk = h
       let mutable nxt = getNext lk
-      installChild newch lk
+      setUplinkChild lk newch
       while not (isNil nxt) do
         lk <- nxt
         nxt <- getNext lk
-        installChild newch lk
+        setUplinkChild lk newch
       let newpars = getParents newch
-      if not (isEmpty newpars) then link lk (getHead newpars)
-      setHead newpars (getHead oldpars)
+      let newh = getHead newpars
+      if not (isNil newh) then
+        setNext lk newh
+        setBack newh (getNextSlot lk)
+      setHead newpars h
+      setBack h newpars
       initializeDLL oldpars
   
   let private upcopyArgs = FixedStack<struct (Node * UplinkDLL)> (pown 2 15)
@@ -161,10 +151,10 @@ module Upcopy =
       replaceChild argm varpars
       let answer = getChild func
       replaceChild answer (getBranchParents redex)
-      delPar argm (getRChildUplink redex)
-      delPar (mkNode func) (getLChildUplink redex)
+      unlink (getRChildUplink redex)
+      unlink (getLChildUplink redex)
       deallocBranch redex
-      delPar (getChild func) (getChildUplink func)
+      unlink (getChildUplink func)
       deallocSingle func
       answer
 
@@ -226,7 +216,7 @@ module Upcopy =
 
   let private releaseRoot (h : Single) =
     let nd = getChild h
-    delPar nd (getChildUplink h)
+    unlink (getChildUplink h)
     deallocSingle h
     nd
 

@@ -52,10 +52,11 @@ module Types =
 
   (* ***** ***** *)
 
+  // The value is the distance from the uplink back to the start of its node.
   type UplinkRel =
-    | CHILD = 0
-    | LCHILD = 1
-    | RCHILD = 2
+    | LCHILD = 4
+    | CHILD = 5
+    | RCHILD = 8
   
   type Uplink = int<uplinkPtr>
 
