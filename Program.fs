@@ -121,6 +121,29 @@ module Program =
       let mutable node = Parser(InputOfString str).ReadNode ()
       normalise &node
       Tests.ClearEq (churchToInt node = 40320)
+
+    [<Property>]
+    static member ``10. Normalisation of (I (I λx.x)) with shared I.`` () =
+      let str = "@I = λa.a; (I (I λx.x))"
+      let mutable node = Parser(InputOfString str).ReadNode ()
+      normalise &node
+      Tests.ClearEq ("λx.x" = stringOfNode node)
+
+    [<Property>]
+    static member ``11. Normalisation after discarding (n3 n3).`` () =
+      let str =
+       "@ n1 = λs.λz.(s z);
+        @ n2 = λs.λz.(s (s z));
+        @ n3 = λs.λz.(s (s (s z)));
+        @ add = λm.λn.λs.λz.((m s) ((n s) z));
+        @ mul = λm.λn.λs.(m (n s));
+        @ K = λa.λb.a;
+        λq.((q ((K n1) (n3 n3)))
+            ((add (λv.((add v) ((mul v) n2)) n2)) (λv.((add v) ((mul v) n2)) n2)))"
+      let mutable node = Parser(InputOfString str).ReadNode ()
+      normalise &node
+      let twelve = String.replicate 12 "(s " + "z" + String.replicate 12 ")"
+      Tests.ClearEq ($"λq.((q λs.λz.(s z)) λs.λz.{twelve})" = stringOfNode node)
     
 
   type Benchmarks () =

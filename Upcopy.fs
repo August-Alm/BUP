@@ -6,45 +6,25 @@ module Upcopy =
   open Library
   open System.Collections.Generic
 
-  let cleanupStack = FixedStack<UplinkDLL> (pown 2 15)
+  // Copied branches, chained through the cache slots of their copies.
+  let mutable private trail = mkBranch -1
 
-  let private cleanup () =
-    while cleanupStack.Count > 0 do
-      iterDLL
-        (fun lk ->
-          let nd = getNode lk
-          match getRelation lk with
-          | UplinkRel.CHILD ->
-            let s = mkSingle nd
-            let l = getLeaf s
-            cleanupStack.Push (getSingleParents s)
-            cleanupStack.Push (getLeafParents l)
-          | _ ->
-            let b = mkBranch nd
-            let cc = getCache b
-            if not (isNil cc) then
-              clearCache b
-              addToParents (getLChildUplink cc) (getLChild cc)
-              addToParents (getRChildUplink cc) (getRChild cc)
-              cleanupStack.Push (getBranchParents b))
-        (cleanupStack.Pop ())
+  let inline private setCopy (b : Branch) (cc : Branch) =
+    setCache b cc
+    setCache cc trail
+    trail <- b
 
-  let private lambdaScan (s : Single) =
-    cleanupStack.Push (getLeafParents (getLeaf s))
-    let mutable s = s
-    let mutable ch = getChild s
-    while getNodeKind ch = NodeKind.SINGLE do
-      s <- mkSingle ch
-      ch <- getChild s
-      cleanupStack.Push (getLeafParents (getLeaf s))
-    cleanup ()
-    
-  let private clearCaches (redlam : Single) (topapp : Branch) =
-    let topcopy = getCache topapp
-    clearCache topapp
-    addToParents (getLChildUplink topcopy) (getLChild topcopy)
-    addToParents (getRChildUplink topcopy) (getRChild topcopy)
-    lambdaScan redlam
+  let private clearCaches () =
+    let mutable b = trail
+    while not (isNil b) do
+      let cc = getCache b
+      let nxt = getCache cc
+      clearCache b
+      clearCache cc
+      addToParents (getLChildUplink cc) (getLChild cc)
+      addToParents (getRChildUplink cc) (getRChild cc)
+      b <- nxt
+    trail <- mkBranch -1
   
   let private delPar (nd : Node) (lk : Uplink) =
     let lks = getParents nd
@@ -73,9 +53,10 @@ module Upcopy =
         let b = mkBranch nd
         let lch = getLChild b
         let rch = getRChild b
+        // Check after each removal: lch and rch may be the same node.
         delPar lch (getLChildUplink b)
-        delPar rch (getRChildUplink b)
         if isEmpty (getParents lch) then freeStack.Push lch
+        delPar rch (getRChildUplink b)
         if isEmpty (getParents rch) then freeStack.Push rch
         deallocBranch b
 
@@ -121,34 +102,45 @@ module Upcopy =
   
   let private upcopy () =
     while upcopyArgs.Count > 0 do
-      let struct (newChild, parUplks) = upcopyArgs.Pop ()
-      iterDLL
-        (fun parUplk ->
-          match getRelation parUplk with
-          | UplinkRel.CHILD ->
-            let s = mkSingle (getNode parUplk)
-            let var = getLeaf s
-            let nd = newSingle var newChild
-            pushArg nd (getSingleParents s)
-          | UplinkRel.LCHILD ->
-            let b = mkBranch (getNode parUplk)
-            let cc = getCache b
-            if isNil cc then
-              let nd = newBranch newChild (getRChild b)
-              setCache b (mkBranch nd)
-              pushArg nd (getBranchParents b)
-            else
-              setLChild cc newChild
-          | UplinkRel.RCHILD ->
-            let b = mkBranch (getNode parUplk)
-            let cc = getCache b
-            if isNil cc then
-              let nd = newBranch (getLChild b) newChild
-              setCache b (mkBranch nd)
-              pushArg nd (getBranchParents b)
-            else
-              setRChild cc newChild)
-        parUplks
+      let struct (child, parUplks) = upcopyArgs.Pop ()
+      let mutable newChild = child
+      let mutable parUplk = getHead parUplks
+      while not (isNil parUplk) do
+        let nxt = getNext parUplk
+        let mutable nd = mkNode -1
+        let mutable pars = mkUplinkDLL -1
+        match getRelation parUplk with
+        | UplinkRel.CHILD ->
+          let s = mkSingle (getNode parUplk)
+          nd <- newSingle (getLeaf s) newChild
+          pars <- getSingleParents s
+        | UplinkRel.LCHILD ->
+          let b = mkBranch (getNode parUplk)
+          let cc = getCache b
+          if isNil cc then
+            nd <- newBranch newChild (getRChild b)
+            setCopy b (mkBranch nd)
+            pars <- getBranchParents b
+          else
+            setLChild cc newChild
+        | UplinkRel.RCHILD ->
+          let b = mkBranch (getNode parUplk)
+          let cc = getCache b
+          if isNil cc then
+            nd <- newBranch (getLChild b) newChild
+            setCopy b (mkBranch nd)
+            pars <- getBranchParents b
+          else
+            setRChild cc newChild
+        if isNil nd then
+          parUplk <- nxt
+        elif isNil nxt then
+          // Last parent: continue upwards without going through the stack.
+          newChild <- nd
+          parUplk <- getHead pars
+        else
+          pushArg nd pars
+          parUplk <- nxt
 
   let private singleStack = FixedStack<Single> (pown 2 15)
 
@@ -181,14 +173,14 @@ module Upcopy =
       let inline scandown (nd : Node) =
         let inline helper (nd : Node) (knd : NodeKind) =
           if knd = NodeKind.LEAF then
-            struct (argm, mkBranch -1)
+            argm
           else // NodeKind.BRANCH
             let b = mkBranch nd
             let b' = newBranch (getLChild b) (getRChild b) 
-            setCache b (mkBranch b')
+            setCopy b (mkBranch b')
             pushArg argm varpars
-            struct (b', b)
-        let mutable struct (deepChild, topapp) =
+            b'
+        let mutable deepChild =
           match getNodeKind nd with
           | NodeKind.SINGLE ->
             let mutable s = mkSingle nd
@@ -205,13 +197,13 @@ module Upcopy =
         let mutable g = mkSingle -1
         while singleStack.TryPop &g do
           deepChild <- newSingle (getLeaf g) deepChild
-        struct (deepChild, topapp)
+        deepChild
         
-      let struct (answer, topapp) = scandown body
+      let answer = scandown body
 
       upcopy () // Where the action is.
 
-      if not (isNil topapp) then clearCaches func topapp
+      clearCaches ()
 
       replaceChild answer (getBranchParents redex)
       freeNode (mkNode redex)
@@ -225,59 +217,71 @@ module Upcopy =
       if getNodeKind (getLChild b) = NodeKind.SINGLE then b
       else mkBranch -1
 
+  // A parent for the root: without one, reducing a root redex can free its own result.
+  let private holdRoot (nd : Node) =
+    let h = allocSingle ()
+    setChild h nd
+    addToParents (getChildUplink h) nd
+    h
+
+  let private releaseRoot (h : Single) =
+    let nd = getChild h
+    delPar nd (getChildUplink h)
+    deallocSingle h
+    nd
+
   let normaliseWeakHead (nd : Node byref) =
+    let h = holdRoot nd
     let mutable b = isRedex nd
     while not (isNil b) do
-      nd <- reduce b
-      b <- isRedex nd
+      b <- isRedex (reduce b)
+    nd <- releaseRoot h
 
-  type private NormState = (struct (bool * Node * Node))
-
-  let private normStates = FixedStack<NormState> (pown 2 26)
+  // Branches whose left child is being normalised.
+  let private pending = FixedStack<Branch> (pown 2 26)
 
   let normaliseIter (node : Node byref) =
-    normStates.Push (struct (false, node, node))
-    while normStates.Count > 0 do
-      let struct (isLCh, root, nd) = normStates.Pop ()
-      if not isLCh then
-        match getNodeKind nd with
-        | NodeKind.LEAF -> node <- root
-        | NodeKind.SINGLE ->
-          let ch = getChild (mkSingle nd)
-          normStates.Push (struct (false, root, ch))
-        | NodeKind.BRANCH ->
-          let lch = getLChild (mkBranch nd)
-          normStates.Push (struct (true, root, nd))
-          normStates.Push (struct (false, lch, lch))
-      else
-        match getNodeKind node with
-        | NodeKind.SINGLE ->
-          let red = reduce (mkBranch nd)
-          if nd = root then
-            normStates.Push (struct (false, red, red))
-          else
-            normStates.Push (struct (false, root, red))
-        | _ ->
-          let rch = getRChild (mkBranch nd)
-          normStates.Push (struct (false, root, rch))
+    let h = holdRoot node
+    let mutable nd = node
+    let mutable go = true
+    while go do
+      match getNodeKind nd with
+      | NodeKind.LEAF ->
+        if pending.Count = 0 then
+          go <- false
+        else
+          let b = pending.Pop ()
+          if getNodeKind (getLChild b) = NodeKind.SINGLE then nd <- reduce b
+          else nd <- getRChild b
+      | NodeKind.SINGLE ->
+        nd <- getChild (mkSingle nd)
+      | NodeKind.BRANCH ->
+        pending.Push (mkBranch nd)
+        nd <- getLChild (mkBranch nd)
+    node <- releaseRoot h
 
-  // This is faster! But can cause stack overflow.
-  let rec normaliseRec (nd : Node byref) =
+  let rec private normRec (nd : Node byref) =
     match getNodeKind nd with
     | NodeKind.LEAF -> ()
     | NodeKind.SINGLE ->
       let mutable ch = getChild (mkSingle nd)
-      normaliseRec &ch 
+      normRec &ch 
     | NodeKind.BRANCH ->
       let b = mkBranch nd
       let mutable lch = getLChild b
-      normaliseRec &lch
+      normRec &lch
       match getNodeKind lch with
       | NodeKind.SINGLE ->
         nd <- reduce b
-        normaliseRec &nd
+        normRec &nd
       | _ ->
         let mutable rch = getRChild b
-        normaliseRec &rch
+        normRec &rch
+
+  // Can cause stack overflow.
+  let normaliseRec (nd : Node byref) =
+    let h = holdRoot nd
+    normRec &nd
+    nd <- releaseRoot h
   
   let inline normalise (nd : Node byref) = normaliseIter &nd

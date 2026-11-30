@@ -4,3 +4,5 @@ obj/
 .ionide/
 .vscode/
 .DS_Store/
+.fake
+CONTEXT.md
