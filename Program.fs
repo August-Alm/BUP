@@ -146,6 +146,8 @@ module Program =
       Tests.ClearEq ($"λq.((q λs.λz.(s z)) λs.λz.{twelve})" = stringOfNode node)
     
 
+  // The short benchmarks only reach fully optimised code after some 60 invocations.
+  [<WarmupCount(100)>]
   type Benchmarks () =
 
     let str50k =
@@ -158,7 +160,7 @@ module Program =
        @ n50k = ((mul n10k) n5); 
        n50k"
     
-    let mutable nod50k = Parser(InputOfString str50k).ReadNode ()
+    let mutable nod50k = mkNode -1
 
     let strTree15 =
      let rec loop seed n =
@@ -206,6 +208,9 @@ module Program =
     member _.ParseAndNormalise50k () =
       let mutable node = Parser(InputOfString str50k).ReadNode ()
       normalise &node
+
+    [<IterationSetup(Target = "Normalise50k")>]
+    member _.Parse50k () = nod50k <- Parser(InputOfString str50k).ReadNode ()
 
     [<Benchmark>]
     member _.Normalise50k () =  normalise &nod50k
