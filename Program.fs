@@ -80,27 +80,56 @@ module Program =
         decl "true" (c "Bool") (New (ELam ("P", Lam ("t", Lam ("f", v "t")))))
         decl "false" (c "Bool") (New (ELam ("P", Lam ("t", Lam ("f", v "f"))))) ]
 
-    let arithmetic =
-      [ decl "add" (Pi ("m", nat, Pi ("n", nat, nat)))
-          (Lam ("m", Lam ("n",
-            app (EApp (Use (v "m"), Lam ("x", nat)))
-              [ Lam ("k", App (c "succ", app (c "add") [v "k"; v "n"])); v "n" ])))
+    // Structural recursion on m: the case for a successor gets the predecessor k
+    // and the result r for k.
+    let private recurse m motive step start = app (EApp (Use m, motive)) [step; start]
+    let private toNat = Lam ("x", nat)
+
+    // Parigot naturals, with recursive functions that are not recursive constants.
+    let parigot =
+      [ decl "Nat" Star
+          (Iota ("n",
+            All ("P", Pi ("m", nat, Star),
+              Pi ("s", Pi ("k", nat, Pi ("r", App (v "P", v "k"), App (v "P", App (c "succ", v "k")))),
+                Pi ("z", App (v "P", c "zero"),
+                  App (v "P", v "n"))))))
+        decl "zero" nat (New (ELam ("P", Lam ("s", Lam ("z", v "z")))))
+        decl "succ" (Pi ("n", nat, nat))
+          (Lam ("n", New (ELam ("P", Lam ("s", Lam ("z",
+            app (v "s") [v "n"; app (EApp (Use (v "n"), v "P")) [v "s"; v "z"]]))))))
+        decl "pred" (Pi ("n", nat, nat))
+          (Lam ("n", recurse (v "n") toNat (Lam ("k", Lam ("r", v "k"))) (c "zero")))
+        decl "add" (Pi ("m", nat, Pi ("n", nat, nat)))
+          (Lam ("m", Lam ("n", recurse (v "m") toNat (Lam ("k", Lam ("r", App (c "succ", v "r")))) (v "n"))))
         decl "mul" (Pi ("m", nat, Pi ("n", nat, nat)))
-          (Lam ("m", Lam ("n",
-            app (EApp (Use (v "m"), Lam ("x", nat)))
-              [ Lam ("k", app (c "add") [v "n"; app (c "mul") [v "k"; v "n"]]); c "zero" ])))
-        decl "Eq" (Pi ("A", Star, Pi ("a", v "A", Pi ("b", v "A", Star))))
+          (Lam ("m", Lam ("n", recurse (v "m") toNat (Lam ("k", Lam ("r", add (v "n") (v "r")))) (c "zero"))))
+        decl "fact" (Pi ("n", nat, nat))
+          (Lam ("n", recurse (v "n") toNat (Lam ("k", Lam ("r", mul (App (c "succ", v "k")) (v "r")))) one)) ]
+
+    let proofs =
+      [ decl "Eq" (Pi ("A", Star, Pi ("a", v "A", Pi ("b", v "A", Star))))
           (Lam ("A", Lam ("a", Lam ("b",
             All ("P", Pi ("x", v "A", Star), Pi ("p", App (v "P", v "a"), App (v "P", v "b")))))))
         decl "refl" (All ("A", Star, All ("a", v "A", eq (v "A") (v "a") (v "a"))))
           (ELam ("A", ELam ("a", ELam ("P", Lam ("p", v "p")))))
-        decl "twoTimesThree" (eq nat (app (c "mul") [two; three]) (app (c "add") [three; three]))
-          (Let ("six", app (c "add") [three; three], refl nat (v "six")))
+        decl "twoTimesThree" (eq nat (mul two three) (add three three))
+          (Let ("six", add three three, refl nat (v "six")))
         decl "sixTimesSix"
           (Let ("six", mul two three, eq nat (mul (v "six") (v "six")) (mul (add (v "six") (v "six")) three)))
-          (refl nat (mul three (mul three (add two two)))) ]
+          (refl nat (mul three (mul three (add two two))))
+        decl "factFour" (eq nat (App (c "fact", num 4)) (num 24)) (refl nat (num 24))
+        // n + 0 = n, by induction on n.
+        decl "addZero" (Pi ("n", nat, eq nat (add (v "n") (c "zero")) (v "n")))
+          (Lam ("n",
+            recurse (v "n") (Lam ("m", eq nat (add (v "m") (c "zero")) (v "m")))
+              (Lam ("k", Lam ("ih",
+                App (EApp (v "ih", Lam ("x", eq nat (App (c "succ", add (v "k") (c "zero"))) (App (c "succ", v "x")))),
+                     refl nat (App (c "succ", add (v "k") (c "zero")))))))
+              (refl nat (c "zero"))))
+        // Type constants may be recursive.
+        decl "Tower" Star (Pi ("x", nat, c "Tower")) ]
 
-    let valid = naturals @ booleans @ arithmetic
+    let valid = parigot @ booleans @ proofs
 
     // Each of these must be rejected when added to the valid declarations.
     let invalid =
@@ -109,6 +138,11 @@ module Program =
         decl "bad" (Pi ("n", nat, nat)) (ELam ("n", c "zero"))
         decl "bad" (All ("A", Star, Pi ("x", v "A", Star))) (ELam ("A", Lam ("x", v "A")))
         decl "bad" (eq nat (app (c "add") [one; one]) three) (refl nat two)
+        decl "bad" (Pi ("n", nat, eq nat (add (v "n") (c "zero")) (v "n"))) (Lam ("n", refl nat (v "n")))
+        // A term constant that refers to itself.
+        decl "bad" (Pi ("m", nat, Pi ("n", nat, nat)))
+          (Lam ("m", Lam ("n",
+            recurse (v "m") toNat (Lam ("k", Lam ("r", App (c "succ", app (c "bad") [v "k"; v "n"])))) (v "n"))))
         // Types that differ only through Λx.x applied to different erased arguments.
         decl "bad"
           (Let ("K", Ann (ELam ("x", v "x"), All ("x", Star, Star)),
@@ -127,6 +161,42 @@ module Program =
           (Lam ("k", refl nat (add (v "k") three)))
         // Two different recursive types.
         decl "bad" nat (c "true") ]
+
+    let private a = v "A"
+    let private listOf x = App (c "List", x)
+    let private consNat x xs = app (EApp (c "cons", nat)) [x; xs]
+    let private emptyNat = EApp (c "empty", nat)
+    let private oneTwoThree = consNat one (consNat two (consNat three emptyNat))
+    let private appended = app (EApp (c "append", nat)) [consNat one (consNat two emptyNat); consNat three emptyNat]
+
+    // Parigot lists: the case for cons gets the head, the tail and the result for the tail.
+    let lists =
+      [ decl "List" (Pi ("A", Star, Star))
+          (Lam ("A", Iota ("xs",
+            All ("P", Pi ("l", listOf a, Star),
+              Pi ("c", Pi ("y", a, Pi ("ys", listOf a, Pi ("r", App (v "P", v "ys"),
+                         App (v "P", app (EApp (c "cons", a)) [v "y"; v "ys"])))),
+                Pi ("e", App (v "P", EApp (c "empty", a)),
+                  App (v "P", v "xs")))))))
+        decl "cons" (All ("A", Star, Pi ("x", a, Pi ("xs", listOf a, listOf a))))
+          (ELam ("A", Lam ("x", Lam ("xs", New (ELam ("P", Lam ("c", Lam ("e",
+            app (v "c") [v "x"; v "xs"; app (EApp (Use (v "xs"), v "P")) [v "c"; v "e"]]))))))))
+        decl "empty" (All ("A", Star, listOf a)) (ELam ("A", New (ELam ("P", Lam ("c", Lam ("e", v "e"))))))
+        decl "length" (All ("A", Star, Pi ("xs", listOf a, nat)))
+          (ELam ("A", Lam ("xs",
+            recurse (v "xs") (Lam ("l", nat)) (Lam ("y", Lam ("ys", Lam ("r", App (c "succ", v "r"))))) (c "zero"))))
+        decl "append" (All ("A", Star, Pi ("xs", listOf a, Pi ("ys", listOf a, listOf a))))
+          (ELam ("A", Lam ("xs", Lam ("ys",
+            recurse (v "xs") (Lam ("l", listOf a))
+              (Lam ("y", Lam ("t", Lam ("r", app (EApp (c "cons", a)) [v "y"; v "r"])))) (v "ys")))))
+        decl "lengthOfAppended" (eq nat (App (EApp (c "length", nat), appended)) three) (refl nat three)
+        decl "appendedIs" (eq (listOf nat) appended oneTwoThree) (refl (listOf nat) oneTwoThree) ]
+
+    // Each of these must be rejected when added to the valid declarations and the lists.
+    let invalidLists =
+      [ decl "bad" (eq (listOf nat) appended (consNat one (consNat two (consNat three (consNat three emptyNat)))))
+          (refl (listOf nat) oneTwoThree)
+        decl "bad" (listOf (c "Bool")) emptyNat ]
 
 
   type Tests =
@@ -245,7 +315,7 @@ module Program =
       Tests.ClearEq (accepted && after = before)
 
     [<Property>]
-    static member ``13. Self: 2 * 3 = 3 + 3 and 6 * 6 = 12 * 3 by computation.`` () =
+    static member ``13. Self: Parigot naturals: computation and a proof by induction.`` () =
       let accepted = (Self.checkDecls SelfExamples.valid = Ok ())
       Tests.ClearEq accepted
 
@@ -257,6 +327,17 @@ module Program =
         | Ok () -> false
         | Error _ -> true
       Tests.ClearEq (List.forall rejected SelfExamples.invalid)
+
+    [<Property>]
+    static member ``15. Self: Parigot lists with length and append.`` () =
+      let decls = SelfExamples.valid @ SelfExamples.lists
+      let accepted = (Self.checkDecls decls = Ok ())
+      let rejected d =
+        Memory.clearHeap ()
+        match Self.checkDecls (decls @ [d]) with
+        | Ok () -> false
+        | Error _ -> true
+      Tests.ClearEq (accepted && List.forall rejected SelfExamples.invalidLists)
     
 
   // The short benchmarks only reach fully optimised code after some 60 invocations.

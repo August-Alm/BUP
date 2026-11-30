@@ -698,6 +698,40 @@ module Self =
 
   (* ***** Declarations ***** *)
 
+  // The constants that occur in an erased term.
+  let private constantsOf (root : Node) : ResizeArray<int> =
+    let found = ResizeArray<int> ()
+    let seen = HashSet<Node> ()
+    let todo = Stack<Node> ()
+    todo.Push root
+    while todo.Count > 0 do
+      let nd = todo.Pop ()
+      if seen.Add nd then
+        match getNodeKind nd with
+        | NodeKind.LEAF ->
+          if leafFlavour (mkLeaf nd) = Flavour.CONST then found.Add (leafIndex (mkLeaf nd))
+        | NodeKind.SINGLE -> todo.Push (getChild (mkSingle nd))
+        | _ ->
+          todo.Push (getLChild (mkBranch nd))
+          todo.Push (getRChild (mkBranch nd))
+    found
+
+  // Fails if a computing constant occurs in its own erased definition,
+  // directly or through the erased definitions of other computing constants.
+  let private checkNoRecursion () =
+    let state = Array.zeroCreate<int> table.Count   // 1: on the path, 2: done
+    let rec visit (i : int) =
+      state[i] <- 1
+      for j in constantsOf (held table[i].Def) do
+        if table[j].Computes then
+          if state[j] = 1 then
+            let via = if i = j then "" else $", through {table[i].Id}"
+            reject $"{table[j].Id}: a term constant may not occur in its own erased definition{via}."
+          elif state[j] = 0 then visit j
+      state[i] <- 2
+    for i in 0 .. table.Count - 1 do
+      if table[i].Computes && state[i] = 0 then visit i
+
   // Checks the declarations as a whole; constants may refer to each other.
   // Uses the global heap. After Ok it has released every block it used;
   // after Error the heap holds garbage and must be cleared.
@@ -735,6 +769,8 @@ module Self =
           e.Arity <- e.Arity + 1
           body <- getChild (mkSingle body)
         e.Computes <- shape body = Shape.NEUTRAL && body <> star
+      current <- ""
+      checkNoRecursion ()
 
       // 2. Every type is a type.
       for d in decls do

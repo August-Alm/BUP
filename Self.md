@@ -94,9 +94,12 @@ common reduct up to renaming of bound variables.
 
 Constants come in two kinds. Write the erased definition of `c` as
 `λx1.…λxk.b` with `b` not an abstraction. If `b` is `★`, `Π`, `∀` or `ι`,
-then `c` is a *type constant*. Otherwise `c` *computes*, and a spine
-`c a1 … an` with `n ≥ k` is a *call*. `add 3 3` is a call; `succ 2`,
-`Nat` and `(List Nat)` are not.
+then `c` is a *type constant*. Otherwise `c` is a *term constant*: it
+computes, and a spine `c a1 … an` with `n ≥ k` is a *call*. `add 3 3` is
+a call; `succ 2`, `Nat` and `(List Nat)` are not.
+
+A term constant may not be recursive (section 6). Unfolding calls
+therefore never leads back to the same constant.
 
 Four operations are used by the checker:
 
@@ -169,15 +172,14 @@ Notes:
   `(List Nat)` is settled by `conv(Nat, Nat)`, which is settled by
   identity, and `List` is never unfolded.
 * Calls are evaluated, so `(add 3 3)` against `(add 3 4)` ends as 6
-  against 7. Without this the comparison would turn to the case branches
-  inside the unfolded `add`, which contain `add` again, and never return.
+  against 7. Without this the comparison goes into the case branches of
+  the numerals first, and closed computations such as `6·6 = 12·3` are
+  not decided in reasonable time.
 * The arguments of two calls of the same constant are still compared
-  first. This is what decides `(add k (add 1 2))` against `(add k 3)`
-  for a variable `k`, where evaluation gets stuck on `k`.
+  first. When they agree, neither call is evaluated.
 * Abstractions are compared last because they are typically case
-  branches. In `((k F₃) 3)` against `((k F₄) 4)` the data arguments 3 and
-  4 decide, and the branches are never compared. This is an ordering
-  heuristic.
+  branches, and the data arguments usually decide first. This is an
+  ordering heuristic.
 * Remembering the failed arguments matters for `succ a` against
   `succ b`: unfolding `succ` leads back to `a` against `b`. Without the
   memory a failing comparison of two numerals takes exponential time.
@@ -188,8 +190,7 @@ Notes:
   different shapes or different variable heads, by a failed
   subcomparison, or by the check for a pair in progress. Since there is
   no η, `λx.(f x)` and `f` are reported as different.
-* The procedure can still diverge, for instance on a call that does not
-  terminate.
+* The procedure can still diverge; section 9 lists the known ways.
 
 
 ## 5. Typing
@@ -332,11 +333,21 @@ erasure: `|new t| = |use t| = |t|`.
 ## 6. Declarations
 
 Δ is a set of declarations `c : T = t`. Constants may refer to each other
-and to themselves, in types and in bodies.
+in types and in bodies, with one restriction:
+
+> A term constant may not occur in its own erased definition, neither
+> directly nor through the erased definitions of other term constants.
+
+Type constants may be recursive. So the body of `Nat` may mention `Nat`,
+`succ` and `zero`, and `succ` may have the type `Πn:Nat.Nat`, because a
+declared type is not part of the erased definition. But `add` may not
+call `add`, and `even` and `odd` may not call each other. Recursive
+functions are written by structural recursion on data (section 7).
 
 1. Erase every type and body: `|T|` and `|t|` for every declaration, and
-   check the side condition of [ELam] for every `Λ` in Δ. This needs no
-   typing.
+   check the side condition of [ELam] for every `Λ` in Δ. Then sort the
+   constants into term and type constants (section 3) and check the
+   restriction above. None of this needs typing.
 2. For every declaration, check `· ⊢ T ⇐ ★`.
 3. For every declaration, check `· ⊢ t ⇐ |T|`.
 
@@ -388,6 +399,40 @@ How the interesting steps go:
 The side condition of [ELam] holds for both `ΛP`: `P` does not occur in
 `λs.λz.z` or in `λs.λz.(s n)`.
 
+### Structural recursion
+
+The `Nat` above gives case analysis only: its successor case receives
+the predecessor `k`. Since term constants may not be recursive, a
+function such as addition needs a `Nat` whose successor case also
+receives the result `r` for the predecessor (a Parigot encoding):
+
+```
+Nat  : ★ =
+  ιn. ∀P : (Πm:Nat.★).
+      Πs : (Πk:Nat. Πr:(P k). (P (succ k))).
+      Πz : (P zero).
+      (P n)
+
+zero : Nat                = new ΛP.λs.λz.z
+succ : Πn:Nat.Nat         = λn.new ΛP.λs.λz.((s n) ((((use n) {P}) s) z))
+pred : Πn:Nat.Nat         = λn.((((use n) {λx.Nat}) λk.λr.k) zero)
+add  : Πm:Nat.Πn:Nat.Nat  = λm.λn.((((use m) {λx.Nat}) λk.λr.(succ r)) n)
+mul  : Πm:Nat.Πn:Nat.Nat  = λm.λn.((((use m) {λx.Nat}) λk.λr.((add n) r)) zero)
+fact : Πn:Nat.Nat         = λn.((((use n) {λx.Nat}) λk.λr.((mul (succ k)) r)) (succ zero))
+```
+
+```
+|succ| = λn.λs.λz.((s n) ((n s) z))
+|add|  = λm.λn.((m λk.λr.(succ r)) n)
+```
+
+No term constant refers to itself: the recursion comes from the numeral,
+which hands its successor case both `n` and the result for `n`. With a
+motive that depends on the number, the same `use` is induction. For
+instance `Πn:Nat. Eq Nat (add n zero) n` is proved by `use n` with the
+motive `λm. Eq Nat (add m zero) m`. These declarations and that proof
+are test 13 in Program.fs.
+
 
 ## 8. On the DAG
 
@@ -419,6 +464,9 @@ unchanged: Self.fs calls its `reduce` and `freeNode`.
 * **Side condition.** It is checked on the syntax in step 1. When the
   scope of a `Λ` variable ends, its leaf must have no parents; anything
   else is reported as an internal error.
+* **Recursion.** The restriction of section 6 is checked in step 1 by
+  collecting the constants that occur in each erased definition and
+  looking for a cycle among the term constants.
 * **Conversion.** Identity is pointer equality. Two binders are compared
   by instantiating both bodies with one fresh variable. Weak head
   β-reduction is done in place, so its result is shared by every later
@@ -441,19 +489,24 @@ unchanged: Self.fs calls its `reduce` and `freeNode`.
 ## 9. Limits and open points
 
 * No η.
-* Conversion can diverge, for instance on a call that does not
-  terminate. Self.fs then recurses or loops; a deep recursion ends in a
-  stack overflow.
-* One case seen: two constants `f` and `g` with the same recursive
-  definition, compared as `(f k)` against `(g k)` for a variable `k`.
-  They are not convertible, but the comparison unfolds both forever.
+* Term constants give structural recursion only (section 7).
+* Conversion can still diverge, though no longer through recursive term
+  constants. The known remaining sources are types that are not
+  positive (next point) and `★ : ★`. Self.fs then recurses or loops; a
+  deep recursion ends in a stack overflow.
+* Type constants may be recursive without restriction; there is no
+  positivity check. `D : ★ = Πx:D.D` makes `λx.(x x)` typeable, and with
+  it terms that do not terminate.
+* Numerals of section 7 must stay folded. `succ a` against `succ b` is
+  compared through `a` and `b`, in linear time. If `(succ k)` is
+  evaluated to its abstraction instead, the predecessor occurs twice in
+  it and checking takes exponential time. Measured with a `succ` whose
+  body is wrapped in an identity function: `n + 0 = n` for the numeral
+  22 took 6 s, against 0.3 ms with `succ` as in section 7.
 * A no from the check for a pair in progress is safe, but it is not
   known whether it can reject two terms that are convertible.
 * Comparing abstractions last is a heuristic.
-* `★ : ★` makes the calculus inconsistent as a logic and allows
-  non-terminating terms even without recursive constants.
-* Recursive constants are unrestricted; there is no positivity or
-  termination check.
+* `★ : ★` makes the calculus inconsistent as a logic.
 * Soundness of comparing erased terms rests on the side condition of
   [ELam] (section 5). No soundness proof is given.
 * `new`, `use` and the braces could later be inserted by an elaboration
