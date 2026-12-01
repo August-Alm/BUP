@@ -198,6 +198,103 @@ module Program =
           (refl (listOf nat) oneTwoThree)
         decl "bad" (listOf (c "Bool")) emptyNat ]
 
+    let private vecOf x n = app (c "Vec") [x; n]
+    let private succ n = App (c "succ", n)
+    let private vcons x m h t = app (EApp (EApp (c "vcons", x), m)) [h; t]
+    let private vnil x = EApp (c "vnil", x)
+    let private threeTwo = vcons nat one three (vcons nat (c "zero") two (vnil nat))
+    let private headOf n xs = App (EApp (EApp (c "head", nat), n), xs)
+
+    // Returns the head in the case for vcons; the case for vnil only has to give a Top.
+    let private headBody =
+      ELam ("A", ELam ("n", Lam ("v",
+        recurse (v "v") (Lam ("m", Lam ("w", app (c "HeadTy") [a; v "m"])))
+          (ELam ("m", Lam ("y", Lam ("ys", Lam ("r", v "y"))))) (c "tt"))))
+
+    // A type with one element, for cases that cannot occur.
+    let top =
+      [ decl "Top" Star (All ("X", Star, Pi ("x", v "X", v "X")))
+        decl "tt" (c "Top") (ELam ("X", Lam ("x", v "x"))) ]
+
+    // Vectors indexed by their length, with a head for the non-empty ones.
+    let vectors =
+      [ decl "Vec" (Pi ("A", Star, Pi ("n", nat, Star)))
+          (Lam ("A", Lam ("n", Iota ("xs",
+            All ("P", Pi ("m", nat, Pi ("w", vecOf a (v "m"), Star)),
+              Pi ("c", All ("m", nat, Pi ("y", a, Pi ("ys", vecOf a (v "m"), Pi ("r", app (v "P") [v "m"; v "ys"],
+                         app (v "P") [succ (v "m"); vcons a (v "m") (v "y") (v "ys")])))),
+                Pi ("e", app (v "P") [c "zero"; vnil a],
+                  app (v "P") [v "n"; v "xs"])))))))
+        decl "vcons" (All ("A", Star, All ("m", nat, Pi ("x", a, Pi ("xs", vecOf a (v "m"), vecOf a (succ (v "m")))))))
+          (ELam ("A", ELam ("m", Lam ("x", Lam ("xs", New (ELam ("P", Lam ("c", Lam ("e",
+            app (EApp (v "c", v "m")) [v "x"; v "xs"; app (EApp (Use (v "xs"), v "P")) [v "c"; v "e"]])))))))))
+        decl "vnil" (All ("A", Star, vecOf a (c "zero"))) (ELam ("A", New (ELam ("P", Lam ("c", Lam ("e", v "e"))))))
+        // A for a successor, Top for zero.
+        decl "HeadTy" (Pi ("A", Star, Pi ("m", nat, Star)))
+          (Lam ("A", Lam ("m", recurse (v "m") (Lam ("x", Star)) (Lam ("k", Lam ("r", a))) (c "Top"))))
+        decl "head" (All ("A", Star, All ("n", nat, Pi ("v", vecOf a (succ (v "n")), a)))) headBody
+        decl "headOfThreeTwo" (eq nat (headOf one threeTwo) three) (refl nat three) ]
+
+    // Each of these must be rejected when added to the valid declarations and the vectors.
+    let invalidVectors =
+      [ decl "bad" (eq nat (headOf one threeTwo) two) (refl nat three)
+        decl "bad" nat (headOf (c "zero") (vnil nat))
+        // The same head for vectors of any length.
+        decl "bad" (All ("A", Star, All ("n", nat, Pi ("v", vecOf a (v "n"), a)))) headBody ]
+
+    let private ty = c "Ty"
+    let private bool = c "Bool"
+    let private exprOf i = App (c "Expr", i)
+    let private cases body = New (ELam ("P", Lam ("num", Lam ("pl", Lam ("boo", body)))))
+    let private again x = app (EApp (Use (v x), v "P")) [v "num"; v "pl"; v "boo"]
+    let private matchExpr e motive onNum onPlus onBool = app (EApp (Use e, motive)) [onNum; onPlus; onBool]
+    let private sumCase = Lam ("x", Lam ("y", Lam ("rx", Lam ("ry", add (v "rx") (v "ry")))))
+    let private onePlusTwo = app (c "plus") [App (c "numeral", one); App (c "numeral", two)]
+
+    // Evaluates numerals and sums; the case for boolean only has to give a Top.
+    let private evalNatBody =
+      Lam ("e", matchExpr (v "e") (Lam ("j", Lam ("w", App (c "NatIf", v "j")))) (Lam ("k", v "k")) sumCase (Lam ("b", c "tt")))
+
+    // Expressions indexed by a code for their type: a GADT.
+    let expressions =
+      [ decl "Ty" Star
+          (Iota ("t", All ("P", Pi ("x", ty, Star),
+            Pi ("n", App (v "P", c "tnat"), Pi ("b", App (v "P", c "tbool"), App (v "P", v "t"))))))
+        decl "tnat" ty (New (ELam ("P", Lam ("n", Lam ("b", v "n")))))
+        decl "tbool" ty (New (ELam ("P", Lam ("n", Lam ("b", v "b")))))
+        // The type a code stands for.
+        decl "El" (Pi ("t", ty, Star)) (Lam ("t", app (EApp (Use (v "t"), Lam ("x", Star))) [nat; bool]))
+        // Nat for tnat, Top for tbool.
+        decl "NatIf" (Pi ("t", ty, Star)) (Lam ("t", app (EApp (Use (v "t"), Lam ("x", Star))) [nat; c "Top"]))
+        decl "Expr" (Pi ("i", ty, Star))
+          (Lam ("i", Iota ("e",
+            All ("P", Pi ("j", ty, Pi ("w", exprOf (v "j"), Star)),
+              Pi ("num", Pi ("k", nat, app (v "P") [c "tnat"; App (c "numeral", v "k")]),
+                Pi ("pl", Pi ("x", exprOf (c "tnat"), Pi ("y", exprOf (c "tnat"),
+                            Pi ("rx", app (v "P") [c "tnat"; v "x"], Pi ("ry", app (v "P") [c "tnat"; v "y"],
+                              app (v "P") [c "tnat"; app (c "plus") [v "x"; v "y"]])))),
+                  Pi ("boo", Pi ("b", bool, app (v "P") [c "tbool"; App (c "boolean", v "b")]),
+                    app (v "P") [v "i"; v "e"])))))))
+        decl "numeral" (Pi ("k", nat, exprOf (c "tnat"))) (Lam ("k", cases (App (v "num", v "k"))))
+        decl "plus" (Pi ("x", exprOf (c "tnat"), Pi ("y", exprOf (c "tnat"), exprOf (c "tnat"))))
+          (Lam ("x", Lam ("y", cases (app (v "pl") [v "x"; v "y"; again "x"; again "y"]))))
+        decl "boolean" (Pi ("b", bool, exprOf (c "tbool"))) (Lam ("b", cases (App (v "boo", v "b"))))
+        decl "eval" (All ("t", ty, Pi ("e", exprOf (v "t"), App (c "El", v "t"))))
+          (ELam ("t", Lam ("e",
+            matchExpr (v "e") (Lam ("j", Lam ("w", App (c "El", v "j")))) (Lam ("k", v "k")) sumCase (Lam ("b", v "b")))))
+        decl "evalNat" (Pi ("e", exprOf (c "tnat"), nat)) evalNatBody
+        decl "evalOnePlusTwo" (eq nat (App (EApp (c "eval", c "tnat"), onePlusTwo)) three) (refl nat three)
+        decl "evalTrue" (eq bool (App (EApp (c "eval", c "tbool"), App (c "boolean", c "true"))) (c "true"))
+          (refl bool (c "true"))
+        decl "evalNatOnePlusTwo" (eq nat (App (c "evalNat", onePlusTwo)) three) (refl nat three) ]
+
+    // Each of these must be rejected when added to the valid declarations, top and the expressions.
+    let invalidExpressions =
+      [ decl "bad" nat (App (c "evalNat", App (c "boolean", c "true")))
+        decl "bad" (exprOf (c "tnat")) (app (c "plus") [App (c "numeral", one); App (c "boolean", c "true")])
+        // The same evaluator for expressions of any type.
+        decl "bad" (All ("t", ty, Pi ("e", exprOf (v "t"), nat))) (ELam ("t", evalNatBody)) ]
+
 
   type Tests =
   
@@ -338,6 +435,28 @@ module Program =
         | Ok () -> false
         | Error _ -> true
       Tests.ClearEq (accepted && List.forall rejected SelfExamples.invalidLists)
+
+    [<Property>]
+    static member ``16. Self: vectors indexed by length, with a head for non-empty ones.`` () =
+      let decls = SelfExamples.valid @ SelfExamples.top @ SelfExamples.vectors
+      let accepted = (Self.checkDecls decls = Ok ())
+      let rejected d =
+        Memory.clearHeap ()
+        match Self.checkDecls (decls @ [d]) with
+        | Ok () -> false
+        | Error _ -> true
+      Tests.ClearEq (accepted && List.forall rejected SelfExamples.invalidVectors)
+
+    [<Property>]
+    static member ``17. Self: expressions indexed by a code for their type.`` () =
+      let decls = SelfExamples.valid @ SelfExamples.top @ SelfExamples.expressions
+      let accepted = (Self.checkDecls decls = Ok ())
+      let rejected d =
+        Memory.clearHeap ()
+        match Self.checkDecls (decls @ [d]) with
+        | Ok () -> false
+        | Error _ -> true
+      Tests.ClearEq (accepted && List.forall rejected SelfExamples.invalidExpressions)
     
 
   // The short benchmarks only reach fully optimised code after some 60 invocations.
